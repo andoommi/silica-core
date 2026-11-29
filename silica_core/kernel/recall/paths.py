@@ -20,6 +20,7 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 import threading
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -319,8 +320,16 @@ def disk_stamp(path: Path) -> tuple[int, int] | None:
     return (st.st_mtime_ns, st.st_size)
 
 
+class IndexLockTimeout(RuntimeError):
+    """Raised when `index_lock(timeout=...)` waited its budget out.
+
+    A build that cannot take the lock otherwise waits forever, so a wedged
+    holder stalls every later pass with nothing to show for it; this turns
+    that into a failure the caller can report."""
+
+
 @contextlib.contextmanager
-def index_lock(path: Path, blocking: bool = True) -> Iterator[bool]:
+def index_lock(path: Path, blocking: bool = True, timeout: float | None = None) -> Iterator[bool]:
     """Advisory flock held across one read-merge-write of an index file.
     Yields whether it holds: always True when blocking, False when another
     process has it and `blocking` is off, so the caller serves what is on
@@ -346,7 +355,18 @@ def index_lock(path: Path, blocking: bool = True) -> Iterator[bool]:
             lock_dir = real.parent / "locks"
             lock_dir.mkdir(parents=True, exist_ok=True)
             fd = os.open(str(lock_dir / (real.name + ".lock")), os.O_CREAT | os.O_RDWR, 0o644)
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            if blocking and timeout is not None and timeout > 0:
+                deadline = time.monotonic() + timeout
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise IndexLockTimeout(f"{real.name}: still locked after {timeout:g}s")
+                        time.sleep(0.25)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         except BlockingIOError:  # LOCK_NB: someone else's, and that is the answer
             if fd is not None:
                 os.close(fd)

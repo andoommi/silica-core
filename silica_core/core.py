@@ -54,6 +54,21 @@ _STORE_RW = threading.RLock()
 # build keeps the 90% and the next run does the rest (save() is hundreds of
 # ms on a big index, so not per document).
 _FLUSH_S = 5.0
+
+
+def _flush_docs() -> int:
+    """`SILICA_INDEX_FLUSH_DOCS`: also flush once this many documents have been
+    written since the last write (default 500; 0 or malformed reads as 500).
+
+    The timer alone rewrites the whole store every `_FLUSH_S` seconds whether or
+    not anything changed, which on a large corpus is gigabytes of writes for a
+    pass that touched nothing.
+    """
+    try:
+        n = int(os.environ.get("SILICA_INDEX_FLUSH_DOCS", "") or 500)
+    except ValueError:
+        return 500
+    return n if n > 0 else 0
 _NO_EMBEDDER = ("needs SILICA_EMBEDDING_BASE_URL (an OpenAI-compatible /v1/embeddings endpoint) "
                 "or SILICA_EMBEDDING_MODEL=model2vec/<id> with the [dense] extra")
 # The index this engine owns. The one line silica-internal changes when it
@@ -598,6 +613,20 @@ def _flush(store, meta: dict, failed: dict) -> None:
         _paths.atomic_write_bytes(marker, orjson.dumps({"path": str(_root())}))
 
 
+def _lock_timeout() -> float | None:
+    """`SILICA_INDEX_LOCK_TIMEOUT`: seconds a build waits for the index lock
+    before giving up loudly (default 3600; 0 or unset waits forever, the old
+    behaviour)."""
+    raw = os.environ.get("SILICA_INDEX_LOCK_TIMEOUT", "").strip()
+    if not raw:
+        return 3600.0
+    try:
+        n = float(raw)
+    except ValueError:
+        return 3600.0
+    return n if n > 0 else None
+
+
 def build_index(rebuild: bool = False, embed: bool = False, live: dict[str, float] | None = None,
                 allow_remote: bool = False, wait: bool = True,
                 progress: Callable[[str, int, int], None] | None = None) -> dict:
@@ -610,12 +639,19 @@ def build_index(rebuild: bool = False, embed: bool = False, live: dict[str, floa
     `stage` "index" then "vectors": a library's first build is minutes of
     reading and hours of embedding, and an app showing it needs both. The
     build stays on the root it started on (paths.pinned) when CONFIG moves."""
-    with _paths.pinned(CONFIG.vault_path or ""), \
-            _paths.index_lock(_paths.index_dir() / "build", blocking=wait) as held:
-        if not held:
-            state = index_state(live=live)
-            return {"docs": state["docs"], "changed": 0, "failed": {}, "index": state, "busy": True}
-        return _build_index(rebuild, embed, live, allow_remote, progress)
+    try:
+        with _paths.pinned(CONFIG.vault_path or ""), \
+                _paths.index_lock(_paths.index_dir() / "build", blocking=wait,
+                                  timeout=_lock_timeout()) as held:
+            if not held:
+                state = index_state(live=live)
+                return {"docs": state["docs"], "changed": 0, "failed": {}, "index": state, "busy": True}
+            return _build_index(rebuild, embed, live, allow_remote, progress)
+    except _paths.IndexLockTimeout as e:
+        # A pass that cannot take the lock used to wait forever, so a wedged
+        # holder stalled every later pass with nothing to show for it.
+        return _error("index_lock_timeout",
+                      f"{e}. Another build holds this index; this pass gave up rather than wait forever.")
 
 
 # A root's index folder is named by `paths.vault_digest`; anything else in the
@@ -841,6 +877,7 @@ def _build_index(rebuild: bool = False, embed: bool = False, live: dict[str, flo
             embeddings.forget(marked, lambda rel: [off for off, _t in _embed_units(rel)])
         changed, failed = 0, {}
         last_flush = time.monotonic()
+        flushed_at = 0
         todo = [(rel, mt) for rel, mt in live.items()
                 if rebuild or not (stamps.get(rel) == mt or skipped.get(rel, {}).get("mtime") == mt)]
         for done, (rel, mt) in enumerate(todo, 1):
@@ -884,9 +921,10 @@ def _build_index(rebuild: bool = False, embed: bool = False, live: dict[str, flo
                 sources[rel] = src
             source_at[rel] = mt
             changed += 1
-            if time.monotonic() - last_flush > _FLUSH_S:
+            if changed - flushed_at >= _flush_docs() or time.monotonic() - last_flush > _FLUSH_S:
                 _flush(store, meta, failed)
                 last_flush = time.monotonic()
+                flushed_at = changed
         if progress and todo:
             progress("index", len(todo), len(todo))
         for gone in [p for p in list(stamps) + list(skipped) if p not in live]:
