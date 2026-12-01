@@ -10,11 +10,16 @@ Silica ships as two images built from the same commit:
 ## Build
 
 ```sh
-./deploy/build.sh                 # locally, tagged by `git describe`
+./deploy/build.sh                 # locally, tagged by deploy/version.sh
 ```
 
-CI does the same on push to `main` / `atkar/main` and on any `v*` tag, and
-pushes to GHCR — see `.github/workflows/images.yml`.
+CI does the same on push to `deploy` and on any `v*` tag, and pushes to GHCR —
+see `.github/workflows/images.yml`.
+
+The version is derived once, by `deploy/version.sh`, and both callers use it,
+because the two strings it produces are not interchangeable: the build arg must
+be PEP 440 (`0.14.1.dev6+gd303587`) and a Docker tag may only use
+`[A-Za-z0-9_.-]`, so the tag is `0.14.1.dev6_gd303587`.
 
 ## Deploy
 
