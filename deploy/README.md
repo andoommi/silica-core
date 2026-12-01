@@ -21,7 +21,7 @@ pushes to GHCR — see `.github/workflows/images.yml`.
 Pin the **digest**, never the tag:
 
 ```sh
-core=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/atkar-na/silica-core:sha-<sha>)
+core=$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/andoommi/silica-core:sha-<sha>)
 # put that digest in the unit's ExecStart image reference
 ```
 

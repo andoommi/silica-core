@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DOCKER="${DOCKER:-docker}"
-REGISTRY="${REGISTRY:-ghcr.io/atkar-na/silica-core}"
+REGISTRY="${REGISTRY:-ghcr.io/andoommi/silica-core}"
 VERSION="$(git describe --tags --always)"
 SHA="$(git rev-parse --short=12 HEAD)"
 
