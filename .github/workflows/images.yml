@@ -8,7 +8,7 @@ name: images
 
 on:
   push:
-    branches: [main, atkar/main]
+    branches: [deploy]
     tags: ["v*"]
   workflow_dispatch:
 
