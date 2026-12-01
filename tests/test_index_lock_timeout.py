@@ -1,5 +1,4 @@
-import os, subprocess, sys, textwrap, time
-from pathlib import Path
+import subprocess, sys, textwrap, time
 
 def test_a_bounded_wait_gives_up_loudly(tmp_path):
     from silica_core.kernel.recall import paths
