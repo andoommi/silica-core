@@ -3,13 +3,11 @@
 # The bridge image: the core image plus mcp-proxy, which is what the systemd
 # units actually run (`mcp-proxy --host ... -- silica-core mcp`).
 #
-# This file exists because it did not. The deployed bridge (silica-mcp:v3-bridge)
-# was built by hand on a host from /tmp/bridge.Dockerfile, which was never
-# committed and is gone — reconstructed from `docker history` on 2026-12-01.
-# That is why every deploy drifted: there was no recipe to rebuild from.
-#
-# Built on top of the core image, so the core Dockerfile stays upstream's.
-ARG CORE_IMAGE=ghcr.io/atkar-na/silica-core:main
+# Built on top of the core image, so the core Dockerfile stays upstream's. The
+# core image is passed in by digest from deploy/build.sh or
+# .github/workflows/images.yml — never a floating tag, because a tag is mutable
+# and that is how a host ends up running something nobody built.
+ARG CORE_IMAGE
 FROM ${CORE_IMAGE}
 RUN pip install --no-cache-dir mcp-proxy==0.15.0
 ENTRYPOINT ["mcp-proxy"]

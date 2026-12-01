@@ -5,6 +5,10 @@ name: images
 # Before this job existed, the bridge image was built by hand on a host from a
 # Dockerfile that lived in /tmp and was never committed. So "the build" was not
 # reproducible and every deploy drifted. Deploys pin a digest, never a tag.
+#
+# The version comes from deploy/version.sh — the same script deploy/build.sh
+# uses — because SETUPTOOLS_SCM_PRETEND_VERSION must be PEP 440 and a Docker tag
+# must not contain '+'. Deriving it in two places is how they drift apart.
 
 on:
   push:
@@ -40,22 +44,22 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: v
-        run: |
-          echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+        run: ./deploy/version.sh >> "$GITHUB_OUTPUT"
 
       - name: core
+        id: core
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           build-args: |
-            SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SILICA_CORE=${{ steps.v.outputs.version }}
+            SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SILICA_CORE=${{ steps.v.outputs.pyver }}
           tags: |
-            ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
+            ${{ env.IMAGE }}:${{ steps.v.outputs.tag }}
             ${{ env.IMAGE }}:sha-${{ steps.v.outputs.sha }}
 
       - name: bridge
+        id: bridge
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -64,7 +68,7 @@ jobs:
           build-args: |
             CORE_IMAGE=${{ env.IMAGE }}:sha-${{ steps.v.outputs.sha }}
           tags: |
-            ${{ env.IMAGE }}:${{ steps.v.outputs.version }}-bridge
+            ${{ env.IMAGE }}:${{ steps.v.outputs.tag }}-bridge
             ${{ env.IMAGE }}:bridge-sha-${{ steps.v.outputs.sha }}
 
       - name: digests
