@@ -53,7 +53,14 @@ _STORE_RW = threading.RLock()
 # Seconds between partial saves during a build, so Ctrl+C at 90% of a cold
 # build keeps the 90% and the next run does the rest (save() is hundreds of
 # ms on a big index, so not per document).
-_FLUSH_S = 5.0
+#
+# 60 s, not upstream's 5 s. A flush rewrites the whole store — 149 MB on the
+# live corpus — so at 5 s a two-hour pass writes ~245 GB to record what it
+# already knows. The timer is the crash net ("an interrupted build resumes near
+# where it stopped"), and 60 s of lost work on a 2 h pass is under 1%.
+# SILICA_INDEX_FLUSH_S overrides it; the doc count (`_flush_docs`) is the other
+# trigger, and it only governs at all because this is no longer 5 s.
+_FLUSH_S = 60.0
 
 
 def _flush_docs() -> int:
@@ -72,21 +79,23 @@ def _flush_docs() -> int:
 
 
 def _flush_s() -> float:
-    """`SILICA_INDEX_FLUSH_S`: the crash net. Flush at least this often, in
-    seconds, whether or not the document count has been reached (default 60).
+    """`SILICA_INDEX_FLUSH_S`: seconds between timed flushes, defaulting to
+    `_FLUSH_S`. Read at call time, so patching `_FLUSH_S` still governs — the
+    interruption tests do exactly that.
 
-    This is deliberately NOT `_FLUSH_S` (5.0). At the measured ~142 ms per
-    document over the mount a 5 s window is ~35 documents, so a 5 s timer
-    always fires before any sane `_flush_docs()` threshold and the count never
-    governs anything — the flush rate is then just upstream's, which is the
-    write volume the count was added to remove. The timer exists so an
-    interrupted build resumes near where it stopped; 60 s is that job.
+    This is deliberately not upstream's 5 s: at the measured ~142 ms per
+    document over the mount a 5 s window holds ~35 documents, so a 5 s timer
+    always fires long before any sane `_flush_docs()` threshold and the count
+    governs nothing. Widening the timer is what makes the count real.
     """
+    raw = os.environ.get("SILICA_INDEX_FLUSH_S", "").strip()
+    if not raw:
+        return _FLUSH_S
     try:
-        n = float(os.environ.get("SILICA_INDEX_FLUSH_S", "") or 60.0)
+        n = float(raw)
     except ValueError:
-        return 60.0
-    return n if n > 0 else 60.0
+        return _FLUSH_S
+    return n if n > 0 else _FLUSH_S
 _NO_EMBEDDER = ("needs SILICA_EMBEDDING_BASE_URL (an OpenAI-compatible /v1/embeddings endpoint) "
                 "or SILICA_EMBEDDING_MODEL=model2vec/<id> with the [dense] extra")
 # The index this engine owns. The one line silica-internal changes when it
