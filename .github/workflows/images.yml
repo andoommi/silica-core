@@ -1,0 +1,79 @@
+name: images
+
+# Build the two images silica deploys and publish them to GHCR by digest.
+#
+# Before this job existed, the bridge image was built by hand on a host from a
+# Dockerfile that lived in /tmp and was never committed. So "the build" was not
+# reproducible and every deploy drifted. Deploys pin a digest, never a tag.
+
+on:
+  push:
+    branches: [main, atkar/main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0   # setuptools-scm and `git describe` read the tags
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: v
+        run: |
+          echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: core
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SILICA_CORE=${{ steps.v.outputs.version }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
+            ${{ env.IMAGE }}:sha-${{ steps.v.outputs.sha }}
+
+      - name: bridge
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.bridge
+          push: true
+          build-args: |
+            CORE_IMAGE=${{ env.IMAGE }}:sha-${{ steps.v.outputs.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.v.outputs.version }}-bridge
+            ${{ env.IMAGE }}:bridge-sha-${{ steps.v.outputs.sha }}
+
+      - name: digests
+        run: |
+          {
+            echo "### images"
+            echo
+            echo "| image | digest |"
+            echo "|---|---|"
+            echo "| core | \`${{ env.IMAGE }}@${{ steps.core.outputs.digest }}\` |"
+            echo "| bridge | \`${{ env.IMAGE }}@${{ steps.bridge.outputs.digest }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
