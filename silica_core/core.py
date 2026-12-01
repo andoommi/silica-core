@@ -69,6 +69,24 @@ def _flush_docs() -> int:
     except ValueError:
         return 500
     return n if n > 0 else 0
+
+
+def _flush_s() -> float:
+    """`SILICA_INDEX_FLUSH_S`: the crash net. Flush at least this often, in
+    seconds, whether or not the document count has been reached (default 60).
+
+    This is deliberately NOT `_FLUSH_S` (5.0). At the measured ~142 ms per
+    document over the mount a 5 s window is ~35 documents, so a 5 s timer
+    always fires before any sane `_flush_docs()` threshold and the count never
+    governs anything — the flush rate is then just upstream's, which is the
+    write volume the count was added to remove. The timer exists so an
+    interrupted build resumes near where it stopped; 60 s is that job.
+    """
+    try:
+        n = float(os.environ.get("SILICA_INDEX_FLUSH_S", "") or 60.0)
+    except ValueError:
+        return 60.0
+    return n if n > 0 else 60.0
 _NO_EMBEDDER = ("needs SILICA_EMBEDDING_BASE_URL (an OpenAI-compatible /v1/embeddings endpoint) "
                 "or SILICA_EMBEDDING_MODEL=model2vec/<id> with the [dense] extra")
 # The index this engine owns. The one line silica-internal changes when it
@@ -921,7 +939,7 @@ def _build_index(rebuild: bool = False, embed: bool = False, live: dict[str, flo
                 sources[rel] = src
             source_at[rel] = mt
             changed += 1
-            if changed - flushed_at >= _flush_docs() or time.monotonic() - last_flush > _FLUSH_S:
+            if changed - flushed_at >= _flush_docs() or time.monotonic() - last_flush > _flush_s():
                 _flush(store, meta, failed)
                 last_flush = time.monotonic()
                 flushed_at = changed
