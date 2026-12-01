@@ -92,7 +92,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS is deliberately out of our fork: GitHub never scheduled it here
+        # (queued indefinitely on two runs), and a job that never starts means
+        # the run never completes and no log is ever downloadable. Upstream's
+        # own CI still gates the three platforms; ours gates what we deploy.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
